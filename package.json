@@ -1,0 +1,19 @@
+{
+  "name": "project-squad-sdk-example-pipeline",
+  "version": "0.1.0",
+  "description": "Squad Automated Pipeline — TDD implementation using Squad SDK",
+  "type": "module",
+  "main": "dist/src/index.js",
+  "scripts": {
+    "test": "vitest",
+    "build": "tsc"
+  },
+  "dependencies": {
+    "@bradygaster/squad-sdk": "workspace:*",
+    "@bradygaster/squad-cli": "workspace:*"
+  },
+  "devDependencies": {
+    "typescript": "^5.3.0",
+    "vitest": "^1.0.0"
+  }
+}

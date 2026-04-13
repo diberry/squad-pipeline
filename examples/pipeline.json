@@ -1,0 +1,59 @@
+{
+  "id": "nightly-health",
+  "name": "Nightly Repo Health Check",
+  "description": "Automated security, test, and documentation review pipeline",
+  "stages": [
+    {
+      "id": "analyze",
+      "agent": "sentinel",
+      "task": "Analyze recent changes for code quality issues, security risks, and architectural concerns",
+      "outputs": [
+        {
+          "name": "findings",
+          "type": "analysis-report@v1",
+          "description": "Structured findings with severity levels"
+        }
+      ]
+    },
+    {
+      "id": "test",
+      "agent": "guardian",
+      "task": "Write focused tests for risky surfaces identified in the security analysis: {analyze.findings}",
+      "dependsOn": ["analyze"],
+      "inputs": [
+        {
+          "from": "analyze.findings",
+          "name": "findings",
+          "type": "analysis-report@v1"
+        }
+      ],
+      "outputs": [
+        {
+          "name": "results",
+          "type": "test-results@v1",
+          "description": "Test results and coverage summary"
+        }
+      ]
+    },
+    {
+      "id": "document",
+      "agent": "chronicler",
+      "task": "Review API changes and ensure README accuracy. If test results show API changes, update documentation: {test.results}",
+      "dependsOn": ["test"],
+      "inputs": [
+        {
+          "from": "test.results",
+          "name": "results",
+          "type": "test-results@v1"
+        }
+      ],
+      "outputs": [
+        {
+          "name": "docs",
+          "type": "documentation@v1",
+          "description": "Updated README or doc changes"
+        }
+      ]
+    }
+  ]
+}
