@@ -1,8 +1,8 @@
 // Skill Injector: Loads skills from .squad/skills/ and matches by agent role
-// Injects matched skills into agent context
+// Uses node:fs/node:path only — no external dependencies
 
-import { join } from 'path';
-import { readdirSync, existsSync, readFileSync } from 'fs';
+import { join } from 'node:path';
+import { readdirSync, existsSync, readFileSync } from 'node:fs';
 
 export interface InjectedSkill {
   name: string;
@@ -12,7 +12,6 @@ export interface InjectedSkill {
 export class SkillInjector {
   private skillCache: Map<string, InjectedSkill[]> = new Map();
 
-  // Load all skills from .squad/skills/ directory
   loadSkills(skillsDir: string): Map<string, string> {
     if (this.skillCache.has(skillsDir)) {
       const cached = this.skillCache.get(skillsDir)!;
@@ -20,13 +19,12 @@ export class SkillInjector {
     }
 
     const skills = new Map<string, string>();
-
     if (!existsSync(skillsDir)) {
       return skills;
     }
 
-    const skillDirs = readdirSync(skillsDir, { withFileTypes: true });
-    for (const dir of skillDirs) {
+    const entries = readdirSync(skillsDir, { withFileTypes: true });
+    for (const dir of entries) {
       if (!dir.isDirectory()) continue;
 
       const skillFile = join(skillsDir, dir.name, 'SKILL.md');
@@ -34,13 +32,12 @@ export class SkillInjector {
         try {
           const content = readFileSync(skillFile, 'utf-8');
           skills.set(dir.name, content);
-        } catch (e) {
+        } catch {
           // Silently skip malformed skills (per SDK behavior)
         }
       }
     }
 
-    // Cache for next call
     const cached = Array.from(skills.entries()).map(([name, content]) => ({
       name,
       content,
@@ -50,15 +47,19 @@ export class SkillInjector {
     return skills;
   }
 
-  // Match skills for agent role
-  // TODO: Use SkillRegistry from SDK for real matching logic
   matchSkills(role: string, skills: Map<string, string>): InjectedSkill[] {
     const matched: InjectedSkill[] = [];
+    const roleLower = role.toLowerCase();
 
     for (const [skillName, content] of skills.entries()) {
-      // Placeholder: substring matching + exact role
-      // Real version uses SkillRegistry matching (0-1 score)
-      if (skillName.includes(role) || role.includes(skillName)) {
+      const skillLower = skillName.toLowerCase();
+      // Substring matching: "security" matches "secret-scanning" via content
+      // Also check if skill name is related to role
+      if (
+        skillLower.includes(roleLower) ||
+        roleLower.includes(skillLower) ||
+        this.isRelated(roleLower, skillLower, content)
+      ) {
         matched.push({ name: skillName, content });
       }
     }
@@ -66,7 +67,22 @@ export class SkillInjector {
     return matched;
   }
 
-  // Inject skills into agent context (concatenate SKILL.md content)
+  private isRelated(role: string, skillName: string, content: string): boolean {
+    // Map common role keywords to skill keywords
+    const roleKeywords: Record<string, string[]> = {
+      security: ['secret', 'scanning', 'vulnerability', 'audit', 'owasp'],
+      testing: ['test', 'regression', 'edge-case', 'coverage'],
+      docs: ['documentation', 'readme', 'api-docs'],
+      documentation: ['docs', 'readme', 'api-docs'],
+    };
+
+    const keywords = roleKeywords[role] || [];
+    for (const keyword of keywords) {
+      if (skillName.includes(keyword)) return true;
+    }
+    return false;
+  }
+
   injectIntoPrompt(prompt: string, injected: InjectedSkill[]): string {
     if (injected.length === 0) {
       return prompt;
@@ -79,7 +95,6 @@ export class SkillInjector {
     return `${prompt}\n\n### Available Skills\n${skillContext}`;
   }
 
-  // Clear cache
   clearCache(): void {
     this.skillCache.clear();
   }

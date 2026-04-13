@@ -1,28 +1,36 @@
 // Pipeline Runner: Main orchestration loop for sequential stage execution
-// Manages state machine, error handling, and completion status
+// Uses node:crypto for UUID generation — no external dependencies
 
-import { v4 as uuidv4 } from 'crypto';
-import { PipelineConfig, RunState, StageState, PipelineResult } from './types';
-import { StageRunner } from './stage-runner';
-import { RunStateManager } from './run-state';
+import { randomUUID } from 'node:crypto';
+import { PipelineConfig, RunState, StageState, PipelineResult } from './types.js';
+import { StageRunner, StageExecutionContext } from './stage-runner.js';
+import { RunStateManager } from './run-state.js';
+import { CharterResolver } from './charter-resolver.js';
+import { SkillInjector } from './skill-injector.js';
+import { ArtifactManager } from './artifact-manager.js';
+
+export interface PipelineRunOptions {
+  dryRun?: boolean;
+  agentExecutor?: (prompt: string, model: string) => Promise<Record<string, unknown>>;
+}
 
 export class PipelineRunner {
   private stageRunner: StageRunner;
   private stateManager: RunStateManager;
 
-  constructor(stageRunner: StageRunner, stateManager: RunStateManager) {
-    this.stageRunner = stageRunner;
-    this.stateManager = stateManager;
+  constructor(stageRunner?: StageRunner, stateManager?: RunStateManager) {
+    this.stageRunner = stageRunner || new StageRunner();
+    this.stateManager = stateManager || new RunStateManager();
   }
 
-  // Execute pipeline sequentially
   async run(
     pipeline: PipelineConfig,
-    squadDir: string
+    squadDir: string,
+    options: PipelineRunOptions = {}
   ): Promise<PipelineResult> {
-    // Step 1: Initialize run state
-    const runId = uuidv4();
+    const runId = randomUUID();
     const startedAt = new Date().toISOString();
+
     const runState: RunState = {
       runId,
       startedAt,
@@ -30,38 +38,55 @@ export class PipelineRunner {
       status: 'running',
       stages: pipeline.stages.map((s) => ({
         id: s.id,
-        status: 'pending',
+        status: 'pending' as const,
       })),
     };
 
-    // Step 2: Persist initial state
     await this.stateManager.save(squadDir, runState);
 
-    // Step 3: Execute each stage sequentially
+    if (options.dryRun) {
+      runState.status = 'passed';
+      runState.updatedAt = new Date().toISOString();
+      await this.stateManager.save(squadDir, runState);
+      return this.buildResult(runState, 'passed');
+    }
+
+    const charterResolver = new CharterResolver();
+    const skillInjector = new SkillInjector();
+    const artifactManager = new ArtifactManager();
+    const previousOutputs = new Map<string, Record<string, unknown>>();
+
     for (const stage of pipeline.stages) {
-      const stageIdx = pipeline.stages.findIndex((s) => s.id === stage.id);
+      const stageIdx = runState.stages.findIndex((s) => s.id === stage.id);
       const stageState = runState.stages[stageIdx];
 
-      // Skip if already done (resume logic)
-      if (stageState.status !== 'pending') {
-        continue;
-      }
+      if (stageState.status !== 'pending') continue;
 
-      // Mark as running
       stageState.status = 'running';
       stageState.startedAt = new Date().toISOString();
+      runState.updatedAt = new Date().toISOString();
       await this.stateManager.save(squadDir, runState);
 
       try {
-        // TODO: Execute via stage-runner
-        // const result = await this.stageRunner.run(stage, {...});
+        const context: StageExecutionContext = {
+          squadDir,
+          runId,
+          charterResolver,
+          skillInjector,
+          artifactManager,
+          previousOutputs,
+          agentExecutor: options.agentExecutor,
+        };
 
-        // Update state on success
+        const result = await this.stageRunner.run(stage, context);
+
         stageState.status = 'passed';
         stageState.completedAt = new Date().toISOString();
-        stageState.output = {}; // TODO: from stage result
+        stageState.output = result.output;
+        stageState.cost = result.cost;
+
+        previousOutputs.set(stage.id, result.output);
       } catch (error) {
-        // On error, mark as failed and halt
         stageState.status = 'failed';
         stageState.completedAt = new Date().toISOString();
         stageState.error = error instanceof Error ? error.message : String(error);
@@ -70,16 +95,13 @@ export class PipelineRunner {
         runState.updatedAt = new Date().toISOString();
         await this.stateManager.save(squadDir, runState);
 
-        // Fail-fast: return immediately
         return this.buildResult(runState, 'failed');
       }
 
-      // Persist after each stage
       runState.updatedAt = new Date().toISOString();
       await this.stateManager.save(squadDir, runState);
     }
 
-    // Step 4: Mark as complete
     runState.status = 'passed';
     runState.updatedAt = new Date().toISOString();
     await this.stateManager.save(squadDir, runState);
@@ -88,7 +110,11 @@ export class PipelineRunner {
   }
 
   private buildResult(state: RunState, status: 'passed' | 'failed'): PipelineResult {
-    const completedAt = state.stages[state.stages.length - 1]?.completedAt || new Date().toISOString();
+    const lastStage = state.stages[state.stages.length - 1];
+    const completedAt = lastStage?.completedAt || new Date().toISOString();
+
+    const passedCount = state.stages.filter(s => s.status === 'passed').length;
+    const failedCount = state.stages.filter(s => s.status === 'failed').length;
 
     return {
       runId: state.runId,
@@ -96,7 +122,8 @@ export class PipelineRunner {
       startedAt: state.startedAt,
       completedAt,
       stages: state.stages,
-      summary: `Pipeline ${status}: ${state.stages.length} stages executed`,
+      summary: `Pipeline ${status}: ${passedCount}/${state.stages.length} stages passed` +
+        (failedCount > 0 ? `, ${failedCount} failed` : ''),
     };
   }
 }

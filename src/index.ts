@@ -1,9 +1,21 @@
 // Main index: Exports public API
 
-export { PipelineConfig, Stage, RunState, StageState, PipelineResult } from './types';
-export { CharterResolver, type CharterDefaults } from './charter-resolver';
-export { SkillInjector } from './skill-injector';
-export { ArtifactManager } from './artifact-manager';
-export { StageRunner } from './stage-runner';
-export { PipelineRunner } from './pipeline-runner';
-export { RunStateManager } from './run-state';
+export {
+  PipelineConfig,
+  Stage,
+  RunState,
+  StageState,
+  PipelineResult,
+  ArtifactContract,
+  PipelineInput,
+  ValidationError,
+  validateStage,
+  validatePipelineConfig,
+  validateArtifactType,
+} from './types.js';
+export { CharterResolver, type CharterDefaults } from './charter-resolver.js';
+export { SkillInjector, type InjectedSkill } from './skill-injector.js';
+export { ArtifactManager, type ArtifactManifest } from './artifact-manager.js';
+export { StageRunner, type StageExecutionContext, type StageExecutionResult } from './stage-runner.js';
+export { PipelineRunner, type PipelineRunOptions } from './pipeline-runner.js';
+export { RunStateManager } from './run-state.js';

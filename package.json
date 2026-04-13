@@ -1,16 +1,16 @@
 {
-  "name": "project-squad-sdk-example-pipeline",
+  "name": "squad-pipeline",
   "version": "0.1.0",
-  "description": "Squad Automated Pipeline — TDD implementation using Squad SDK",
+  "description": "Squad SDK example: automated pipeline with charter-driven agent defaults",
   "type": "module",
-  "main": "dist/src/index.js",
-  "scripts": {
-    "test": "vitest",
-    "build": "tsc"
+  "main": "dist/index.js",
+  "bin": {
+    "squad-pipeline": "dist/cli/main.js"
   },
-  "dependencies": {
-    "@bradygaster/squad-sdk": "workspace:*",
-    "@bradygaster/squad-cli": "workspace:*"
+  "scripts": {
+    "test": "vitest run",
+    "build": "tsc",
+    "start": "node dist/cli/main.js"
   },
   "devDependencies": {
     "typescript": "^5.3.0",

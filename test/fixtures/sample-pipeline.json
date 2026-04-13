@@ -1,0 +1,26 @@
+{
+  "id": "test-pipeline",
+  "name": "Test Pipeline",
+  "stages": [
+    {
+      "id": "analyze",
+      "agent": "sentinel",
+      "task": "Analyze code quality",
+      "outputs": [
+        { "name": "findings", "type": "analysis-report@v1" }
+      ]
+    },
+    {
+      "id": "test",
+      "agent": "guardian",
+      "task": "Write tests for findings: {analyze.findings}",
+      "dependsOn": ["analyze"],
+      "inputs": [
+        { "from": "analyze.findings", "name": "findings", "type": "analysis-report@v1" }
+      ],
+      "outputs": [
+        { "name": "results", "type": "test-results@v1" }
+      ]
+    }
+  ]
+}

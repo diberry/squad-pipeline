@@ -1,18 +1,20 @@
 // Stage Runner: Executes a single stage with charter defaults + skills
-// Handles agent spawn, output validation, artifact writing, and cost tracking
+// Orchestrates charter resolution, skill injection, artifact management
 
-import { Stage } from './types';
-import { CharterResolver, CharterDefaults } from './charter-resolver';
-import { SkillInjector, InjectedSkill } from './skill-injector';
-import { ArtifactManager } from './artifact-manager';
+import { Stage } from './types.js';
+import { CharterResolver, CharterDefaults } from './charter-resolver.js';
+import { SkillInjector, InjectedSkill } from './skill-injector.js';
+import { ArtifactManager } from './artifact-manager.js';
+import { join } from 'node:path';
 
 export interface StageExecutionContext {
-  stageId: string;
   squadDir: string;
+  runId: string;
   charterResolver: CharterResolver;
   skillInjector: SkillInjector;
   artifactManager: ArtifactManager;
-  inputs?: Record<string, unknown>;
+  previousOutputs: Map<string, Record<string, unknown>>;
+  agentExecutor?: (prompt: string, model: string) => Promise<Record<string, unknown>>;
 }
 
 export interface StageExecutionResult {
@@ -23,7 +25,6 @@ export interface StageExecutionResult {
 }
 
 export class StageRunner {
-  // Execute a single stage
   async run(
     stage: Stage,
     context: StageExecutionContext
@@ -35,42 +36,85 @@ export class StageRunner {
     );
 
     // Step 2: Load and inject skills
-    const skillsDir = `${context.squadDir}/skills`;
+    const skillsDir = join(context.squadDir, 'skills');
     const skills = context.skillInjector.loadSkills(skillsDir);
     const injectedSkills = context.skillInjector.matchSkills(
       charterDefaults.role,
       skills
     );
     const enhancedPrompt = context.skillInjector.injectIntoPrompt(
-      charterDefaults.prompt || stage.task,
+      stage.task,
       injectedSkills
     );
 
     // Step 3: Resolve input artifacts from previous stages
-    // TODO: Validate inputs against contract
+    if (stage.inputs) {
+      for (const input of stage.inputs) {
+        const [stageRef, outputName] = input.from.split('.');
+        const prevOutput = context.previousOutputs.get(stageRef);
+        if (!prevOutput) {
+          throw new Error(
+            `Input artifact "${input.from}" not found. Stage "${stageRef}" has not produced output yet.`
+          );
+        }
+      }
+    }
 
-    // Step 4: Spawn agent via coordinator
-    // TODO: Call coordinator.spawn(agent, prompt, model, inputs)
-    // For now, return placeholder
-    const output: Record<string, unknown> = {
-      stageId: stage.id,
-      agentName: stage.agent,
-      task: stage.task,
-      skillsInjected: injectedSkills.map((s) => s.name),
-    };
+    // Step 4: Execute agent (or use default mock executor)
+    let output: Record<string, unknown>;
+    if (context.agentExecutor) {
+      output = await context.agentExecutor(enhancedPrompt, charterDefaults.model);
+    } else {
+      // Default: simulate execution with structured output
+      output = {
+        stageId: stage.id,
+        agentName: stage.agent,
+        model: charterDefaults.model,
+        skillsInjected: injectedSkills.map((s) => s.name),
+        summary: `${stage.agent} completed: ${stage.task}`,
+      };
 
-    // Step 5: Validate output artifact against contract
-    // TODO: schema validation per artifact type
+      // Add type-appropriate properties
+      for (const out of stage.outputs) {
+        if (out.type.startsWith('analysis-report')) {
+          output.findings = [];
+          output.summary = `Security analysis by ${stage.agent}`;
+        } else if (out.type.startsWith('test-results')) {
+          output.results = [];
+          output.summary = `Test results by ${stage.agent}`;
+        } else if (out.type.startsWith('documentation')) {
+          output.docs = [];
+          output.summary = `Documentation by ${stage.agent}`;
+        }
+      }
+    }
 
-    // Step 6: Write to immutable run directory
-    // TODO: context.artifactManager.writeArtifact(...)
+    // Step 5: Write artifact to run directory
+    const stageRunDir = context.artifactManager.createRunDirectory(
+      context.squadDir,
+      context.runId,
+      stage.id
+    );
 
-    // Step 7: Return output + cost
+    const artifactContent = JSON.stringify(output, null, 2);
+    const artifactPath = join(stageRunDir, 'output.json');
+
+    const manifest = context.artifactManager.writeArtifact(
+      artifactPath,
+      artifactContent,
+      {
+        type: stage.outputs[0]?.type || 'unknown',
+        schemaVersion: '1',
+        producer: stage.id,
+      }
+    );
+    context.artifactManager.writeManifest(stageRunDir, manifest);
+
     return {
       stageId: stage.id,
       output,
-      cost: { tokens: 0, estimatedCost: 0 }, // TODO: from EventBus
-      artifacts: [],
+      cost: { tokens: 0, estimatedCost: 0 },
+      artifacts: [artifactPath],
     };
   }
 }

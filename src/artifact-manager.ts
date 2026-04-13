@@ -1,52 +1,42 @@
 // Artifact Manager: Creates immutable run directories and validates artifacts
-// Writes typed artifact manifests and prevents overwrites
+// Uses node:fs/node:path/node:crypto only — no external dependencies
 
-import { mkdirSync, writeFileSync, readFileSync, existsSync } from 'fs';
-import { join } from 'path';
-import { createHash } from 'crypto';
+import { mkdirSync, writeFileSync, readFileSync, existsSync } from 'node:fs';
+import { join, dirname } from 'node:path';
+import { createHash } from 'node:crypto';
 
 export interface ArtifactManifest {
   type: string;
   schemaVersion: string;
-  producer: string; // stage ID
-  checksum: string; // SHA256
+  producer: string;
+  checksum: string;
   path: string;
-  timestamp: string; // ISO timestamp
+  timestamp: string;
 }
 
 export class ArtifactManager {
-  // Create immutable run directory structure
-  createRunDirectory(squadDir: string, runId: string, stageId: string): string {
-    const runPath = join(squadDir, 'pipelines', runId, stageId);
+  createRunDirectory(baseDir: string, runId: string, stageId: string): string {
+    const runPath = join(baseDir, 'pipelines', runId, stageId);
     mkdirSync(runPath, { recursive: true });
     return runPath;
   }
 
-  // Write artifact to immutable run directory
-  // Returns path to written artifact
   writeArtifact(
     artifactPath: string,
     content: string,
     manifest: Omit<ArtifactManifest, 'checksum' | 'timestamp' | 'path'>
   ): ArtifactManifest {
-    // Check if artifact already exists (immutable)
     if (existsSync(artifactPath)) {
       throw new Error(
         `Artifact already exists (immutable): ${artifactPath}. Cannot overwrite.`
       );
     }
 
-    // Compute checksum
     const checksum = createHash('sha256').update(content).digest('hex');
 
-    // Create directory if needed
-    const dir = artifactPath.substring(0, artifactPath.lastIndexOf('/'));
-    mkdirSync(dir, { recursive: true });
-
-    // Write artifact
+    mkdirSync(dirname(artifactPath), { recursive: true });
     writeFileSync(artifactPath, content, 'utf-8');
 
-    // Create and return manifest
     return {
       ...manifest,
       checksum,
@@ -55,16 +45,11 @@ export class ArtifactManager {
     };
   }
 
-  // Write manifest.json for a stage
-  writeManifest(
-    stageRunDir: string,
-    manifest: ArtifactManifest
-  ): void {
+  writeManifest(stageRunDir: string, manifest: ArtifactManifest): void {
     const manifestPath = join(stageRunDir, 'manifest.json');
     writeFileSync(manifestPath, JSON.stringify(manifest, null, 2), 'utf-8');
   }
 
-  // Read manifest for a stage
   readManifest(stageRunDir: string): ArtifactManifest | null {
     const manifestPath = join(stageRunDir, 'manifest.json');
     if (!existsSync(manifestPath)) {
@@ -74,16 +59,32 @@ export class ArtifactManager {
     return JSON.parse(content);
   }
 
-  // Validate artifact against contract
-  // TODO: Implement schema validation based on artifact type
   validateArtifact(
     artifact: Record<string, unknown>,
     expectedType: string
-  ): boolean {
-    // Placeholder: basic type check
-    if (typeof artifact === 'object' && artifact !== null) {
-      return true;
+  ): { valid: boolean; errors: string[] } {
+    const errors: string[] = [];
+
+    if (typeof artifact !== 'object' || artifact === null) {
+      errors.push('Artifact must be a non-null object');
+      return { valid: false, errors };
     }
-    return false;
+
+    // Check required output properties based on type
+    if (expectedType.startsWith('analysis-report')) {
+      if (!('findings' in artifact) && !('summary' in artifact)) {
+        errors.push(`analysis-report requires "findings" or "summary" property`);
+      }
+    } else if (expectedType.startsWith('test-results')) {
+      if (!('results' in artifact) && !('summary' in artifact)) {
+        errors.push(`test-results requires "results" or "summary" property`);
+      }
+    }
+
+    return { valid: errors.length === 0, errors };
+  }
+
+  computeChecksum(content: string): string {
+    return createHash('sha256').update(content).digest('hex');
   }
 }

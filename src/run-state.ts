@@ -1,12 +1,11 @@
 // Run State Manager: Persists and reads .squad/pipelines/{runId}/state.json
-// Simple state store for pipeline execution tracking
+// Uses node:fs/node:path only — no external dependencies
 
-import { mkdirSync, writeFileSync, readFileSync, existsSync } from 'fs';
-import { join } from 'path';
-import { RunState } from './types';
+import { mkdirSync, writeFileSync, readFileSync, existsSync, readdirSync, renameSync } from 'node:fs';
+import { join } from 'node:path';
+import { RunState } from './types.js';
 
 export class RunStateManager {
-  // Save run state to .squad/pipelines/{runId}/state.json
   async save(squadDir: string, state: RunState): Promise<void> {
     const dir = join(squadDir, 'pipelines', state.runId);
     mkdirSync(dir, { recursive: true });
@@ -17,32 +16,34 @@ export class RunStateManager {
     // Atomic write: write to temp, then rename
     const tempPath = `${path}.tmp`;
     writeFileSync(tempPath, content, 'utf-8');
-
-    // In production, use fs.renameSync for atomic swap
-    // For now, simple write (TBD: atomic swap on Windows)
-    writeFileSync(path, content, 'utf-8');
+    renameSync(tempPath, path);
   }
 
-  // Load run state from .squad/pipelines/{runId}/state.json
   async load(squadDir: string, runId: string): Promise<RunState | null> {
     const path = join(squadDir, 'pipelines', runId, 'state.json');
-
     if (!existsSync(path)) {
       return null;
     }
-
     const content = readFileSync(path, 'utf-8');
     return JSON.parse(content);
   }
 
-  // List all run IDs
   async listRuns(squadDir: string): Promise<string[]> {
     const pipelinesDir = join(squadDir, 'pipelines');
     if (!existsSync(pipelinesDir)) {
       return [];
     }
 
-    // TODO: readdirSync and filter to directories with state.json
-    return [];
+    const entries = readdirSync(pipelinesDir, { withFileTypes: true });
+    const runs: string[] = [];
+    for (const entry of entries) {
+      if (entry.isDirectory()) {
+        const stateFile = join(pipelinesDir, entry.name, 'state.json');
+        if (existsSync(stateFile)) {
+          runs.push(entry.name);
+        }
+      }
+    }
+    return runs;
   }
 }
